@@ -96,6 +96,16 @@
         },
         ...yAxisOptions
       };
+    } else if (unit && /humidity/i.test(label)) {
+      // Humidity ratio and absolute humidity: their own unit, not %
+      yAxisOptions = {
+        ...{
+          numTicks: 5,
+          gridLine: true,
+          tickFormat: (d) => `${d} ${unit}`
+        },
+        ...yAxisOptions
+      };
     } else if (label.includes('Humidity')) {
       yAxisOptions = {
         ...{
@@ -190,6 +200,7 @@
   // Format a raw y value with the correct unit for this chart
   function formatValue(y: number): string {
     const v = y.toFixed(decimals);
+    if (unit)                           return `${v} ${unit}`;
     if (label.includes('Temperature'))  return `${v}°F`;
     if (label.includes('CO2'))          return `${v} ppm`;
     if (label.includes('Humidity'))     return `${v}%`;

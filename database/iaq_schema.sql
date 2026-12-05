@@ -171,6 +171,9 @@ LEFT JOIN station_calibration cc
 --  * Temperature and humidity have each station's corrections applied.
 --  * Dew point is calculated (Magnus formula) from the corrected temperature
 --    and corrected humidity, so all three agree with each other.
+--  * Absolute humidity (AH, g/m3) and humidity ratio (HR, grains per pound of
+--    dry air) are calculated the same way. HR assumes sea-level air pressure,
+--    so it reads about 3.6% low per 1,000 ft of elevation.
 CREATE OR REPLACE ALGORITHM = MERGE VIEW sen55_display AS
 SELECT
   c.station_id AS location,
@@ -189,7 +192,16 @@ SELECT
   ROUND(IF(c.rh > 0,
            243.12 * (LN(c.rh / 100) + 17.62 * c.temp_c / (243.12 + c.temp_c))
              / (17.62 - (LN(c.rh / 100) + 17.62 * c.temp_c / (243.12 + c.temp_c))),
-           NULL) * 1.8 + 32, 1) AS DP
+           NULL) * 1.8 + 32, 1) AS DP,
+  -- Water vapour pressure e (hPa) = rh / 100 * 6.112 * EXP(17.62 * T / (243.12 + T)),
+  -- the same Magnus formula as dew point, then
+  --   AH: absolute humidity, g of water per m3 of air = 216.7 * e / (273.15 + T)
+  --   HR: humidity ratio, grains of water per lb of dry air
+  --       = 7000 * 0.621945 * e / (P - e), at sea-level pressure P = 1013.25 hPa
+  ROUND(216.7 * (c.rh / 100 * 6.112 * EXP(17.62 * c.temp_c / (243.12 + c.temp_c)))
+        / (273.15 + c.temp_c), 2) AS AH,
+  ROUND(7000 * 0.621945 * (c.rh / 100 * 6.112 * EXP(17.62 * c.temp_c / (243.12 + c.temp_c)))
+        / (1013.25 - c.rh / 100 * 6.112 * EXP(17.62 * c.temp_c / (243.12 + c.temp_c))), 1) AS HR
 FROM sen55_corrected c;
 
 -- One row per active station: last report, signal, whether each sensor was

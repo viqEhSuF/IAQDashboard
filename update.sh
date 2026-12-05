@@ -1,6 +1,6 @@
 #!/bin/bash
 # Brings this system up to date with its branch on GitHub and installs what
-# changed: the API, the dashboard and the ingest script.
+# changed: database updates, the API, the dashboard and the ingest script.
 #
 # The iaq-update timer runs it once a day as root. By hand:
 #   sudo bash ~/IAQDashboard/update.sh                    install what changed
@@ -10,7 +10,10 @@
 #
 # Each part is recorded as installed (in /var/lib/iaq-update) only once its
 # build and install succeed, so a part that failed is tried again on the next
-# run even when there is nothing new to pull. Git and the builds run as the
+# run even when there is nothing new to pull. Database updates
+# (database/updates/*.sql) are applied oldest first, each once; they are
+# written to be safe to run again, so a system set up from a newer schema can
+# take older ones too. Git and the builds run as the
 # owner of this folder, so no root-owned files end up in it.
 
 set -uo pipefail
@@ -106,8 +109,26 @@ installed() { echo "$HEAD_NOW" > "$STATE_DIR/$1"; }
 
 FAILED=0
 
+# Database updates come first: a new API may read columns they add
+DB_OK=1
+touch "$STATE_DIR/database-updates"
+for f in "$REPO_DIR"/database/updates/*.sql; do
+  [ -e "$f" ] || continue
+  name=$(basename "$f")
+  grep -qxF "$name" "$STATE_DIR/database-updates" && continue
+  if mariadb buildingData < "$f"; then
+    echo "$name" >> "$STATE_DIR/database-updates"
+    say "Database update applied: $name"
+  else
+    say "Database update failed: $name. Nothing else is installed until it applies."
+    DB_OK=0
+    FAILED=1
+    break
+  fi
+done
+
 # The ingest script's settings live in /etc/iaq/config.php and are not touched
-if needs_install ingest ingest/iaq_ingest.php; then
+if [ "$DB_OK" = 1 ] && needs_install ingest ingest/iaq_ingest.php; then
   if cp "$REPO_DIR/ingest/iaq_ingest.php" "$WEB_ROOT/iaq_ingest.php"; then
     installed ingest
     say "Ingest script installed."
@@ -117,7 +138,7 @@ if needs_install ingest ingest/iaq_ingest.php; then
   fi
 fi
 
-if needs_install api sensor-api; then
+if [ "$DB_OK" = 1 ] && needs_install api sensor-api; then
   say "Building the API..."
   if (cd "$REPO_DIR/sensor-api" && as_owner go build -o sensor-api .); then
     systemctl stop sensor-api
@@ -137,7 +158,7 @@ if needs_install api sensor-api; then
   fi
 fi
 
-if needs_install frontend sensor-dashboard; then
+if [ "$DB_OK" = 1 ] && needs_install frontend sensor-dashboard; then
   # The build needs about 1.5 GB of memory. On a 1 GB Pi it runs out and
   # stalls the whole system, so skip it there; build it on another computer
   # and copy it in (DEPLOYMENT.md, section 6).

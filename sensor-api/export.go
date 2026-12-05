@@ -24,21 +24,23 @@ type exportMetric struct {
 
 // Keyed by the dashboard's field names
 var exportMetrics = map[string]exportMetric{
-	"temp":     {"temp", "Temperature (°F)", 1},
-	"rH":       {"rH", "Humidity (%)", 1},
-	"indoorTd": {"DP", "Dew point (°F)", 1},
-	"CO2":      {"CO2", "CO2 (ppm)", 0},
-	"VOC":      {"VOC", "VOC index", 0},
-	"NOx":      {"NOx", "NOx index", 0},
-	"pmass1":   {"pmass1", "PM1.0 (µg/m³)", 1},
-	"pmass25":  {"pmass25", "PM2.5 (µg/m³)", 1},
-	"pmass4":   {"pmass4", "PM4.0 (µg/m³)", 1},
-	"pmass10":  {"pmass10", "PM10 (µg/m³)", 1},
-	"HCHO":     {"HCHO", "Formaldehyde (ppb)", 1},
+	"temp":          {"temp", "Temperature (°F)", 1},
+	"rH":            {"rH", "Humidity (%)", 1},
+	"indoorTd":      {"DP", "Dew point (°F)", 1},
+	"humidityRatio": {"HR", "Humidity ratio (gr/lb)", 1},
+	"absHumidity":   {"AH", "Absolute humidity (g/m³)", 2},
+	"CO2":           {"CO2", "CO2 (ppm)", 0},
+	"VOC":           {"VOC", "VOC index", 0},
+	"NOx":           {"NOx", "NOx index", 0},
+	"pmass1":        {"pmass1", "PM1.0 (µg/m³)", 1},
+	"pmass25":       {"pmass25", "PM2.5 (µg/m³)", 1},
+	"pmass4":        {"pmass4", "PM4.0 (µg/m³)", 1},
+	"pmass10":       {"pmass10", "PM10 (µg/m³)", 1},
+	"HCHO":          {"HCHO", "Formaldehyde (ppb)", 1},
 }
 
 // Column order in the file, whatever order the metrics were picked in
-var exportOrder = []string{"temp", "rH", "indoorTd", "CO2", "VOC", "NOx",
+var exportOrder = []string{"temp", "rH", "indoorTd", "humidityRatio", "absHumidity", "CO2", "VOC", "NOx",
 	"pmass1", "pmass25", "pmass4", "pmass10", "HCHO"}
 
 func validInterval(n int) bool {

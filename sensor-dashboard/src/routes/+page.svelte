@@ -324,7 +324,7 @@
   // Decimal places each measure is shown with. Values are rounded to this
   // before plotting, so the line only moves when the displayed number changes.
   const FIELD_DECIMALS: Partial<Record<keyof NormalizedSensorData, number>> = {
-    pmass1: 1, pmass25: 1, pmass4: 1, pmass10: 1, HCHO: 1
+    pmass1: 1, pmass25: 1, pmass4: 1, pmass10: 1, HCHO: 1, absHumidity: 1
   };
 
   function roundTo(v: number, decimals: number): number {
@@ -457,6 +457,29 @@
   let pmField: PmField = 'pmass25';
   $: pmSize = PM_SIZES.find(s => s.field === pmField) ?? PM_SIZES[1];
   $: pmassChart = createTimeSeriesData(zoomData ?? sensorData, pmField);
+  // ── Absolute humidity units ────────────────────────────────────────────
+
+  // Both are calculated from each reading's corrected temperature and
+  // humidity. Unlike relative humidity, they show the amount of water in the
+  // air, so they don't move when the air just warms or cools.
+  type AhField = 'humidityRatio' | 'absHumidity';
+  const AH_UNITS: { field: AhField; option: string; label: string; unit: string; decimals: number; note: string }[] = [
+    { field: 'humidityRatio', option: 'Grains per pound', label: 'Humidity ratio', unit: 'gr/lb', decimals: 0,
+      note: 'Grains of water per pound of dry air (7,000 grains to the pound), the humidity ratio on a psychrometric chart. Calculated from temperature and humidity at sea-level air pressure; it reads about 3.6% low per 1,000 ft of elevation. A 55 °F dew point is about 64 gr/lb.' },
+    { field: 'absHumidity', option: 'Grams per cubic meter', label: 'Absolute humidity', unit: 'g/m³', decimals: 1,
+      note: 'Grams of water vapor per cubic meter of air, calculated from temperature and humidity.' }
+  ];
+  let ahField: AhField = 'humidityRatio';
+  $: ahUnit = AH_UNITS.find(u => u.field === ahField) ?? AH_UNITS[0];
+  $: ahChart = createTimeSeriesData(zoomData ?? sensorData, ahField);
+  $: ahShown = inZoom(ahChart, zoomRange);
+  $: ahAxisOptions = (() => {
+    const ys = ahChart.map(d => d.y).filter(v => !isNaN(v));
+    if (!ys.length) return { minValue: 0, maxValue: ahField === 'humidityRatio' ? 100 : 15 };
+    const pad = ahField === 'humidityRatio' ? 5 : 1;
+    return { minValue: Math.max(0, Math.min(...ys) - pad), maxValue: Math.max(...ys) + pad };
+  })();
+
   $: noxShown      = inZoom(noxChart, zoomRange);
   $: hchoShown     = inZoom(hchoChart, zoomRange);
   $: dpShown       = inZoom(dpChart, zoomRange);
@@ -565,6 +588,8 @@
     { label: 'NOx Index',   field: 'NOx',      decimals: 0 },
     { label: 'HCHO',        field: 'HCHO',     decimals: 1 },
     { label: 'Dew Point',   field: 'indoorTd', decimals: 0 },
+    { label: 'Humidity Ratio (gr/lb)',    field: 'humidityRatio', decimals: 0 },
+    { label: 'Absolute Humidity (g/m³)',  field: 'absHumidity',   decimals: 1 },
   ];
 
   let overlayLocations: string[] = [];
@@ -1034,6 +1059,28 @@
           <LineChart data={dpShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
             label="Dew Point (°F)" color="#64748b"
             yAxisOptions={dpAxisOptions} xAxisOptions={xAxisOptions} />
+        </section>
+
+        <section class="chart-card" style="border-left-color: #0ea5e9">
+          <div class="card-header">
+            <div class="flex items-center justify-between gap-3">
+              <h2 class="card-title">Absolute Humidity ({ahUnit.unit})</h2>
+              <label class="flex items-center gap-2 text-sm text-gray-400">
+                Units
+                <select bind:value={ahField}
+                  class="border border-gray-200 rounded-lg px-2 py-1 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-slate-400">
+                  {#each AH_UNITS as u}
+                    <option value={u.field}>{u.option}</option>
+                  {/each}
+                </select>
+              </label>
+            </div>
+            <p class="card-note">{ahUnit.note}</p>
+          </div>
+          <LineChart data={ahShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+            label="{ahUnit.label} ({ahUnit.unit})" color="#0ea5e9"
+            unit={ahUnit.unit} decimals={ahUnit.decimals}
+            yAxisOptions={ahAxisOptions} xAxisOptions={xAxisOptions} />
         </section>
 
       </div>

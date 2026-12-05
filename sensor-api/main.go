@@ -22,21 +22,23 @@ import (
 // temperature and dew point in deg F. Measurements are pointers because a
 // value can be missing (NULL) and is then sent to the dashboard as null.
 type SensorData struct {
-	Location  string    `json:"location" db:"location"`
-	RecTime   time.Time `json:"recTime" db:"recTime"`
-	Timestamp string    `json:"timestamp" db:"-"`
-	Temp      *float64  `json:"temp" db:"temp"`
-	RH        *float64  `json:"rH" db:"rH"`
-	VOC       *float64  `json:"VOC" db:"VOC"`
-	NOx       *float64  `json:"NOx" db:"NOx"`
-	Pmass1    *float64  `json:"pmass1" db:"pmass1"`
-	Pmass25   *float64  `json:"pmass25" db:"pmass25"`
-	Pmass4    *float64  `json:"pmass4" db:"pmass4"`
-	Pmass10   *float64  `json:"pmass10" db:"pmass10"`
-	HCHO      *float64  `json:"HCHO" db:"HCHO"`
-	CO2       *float64  `json:"CO2" db:"CO2"`
-	IndoorTd  *float64  `json:"indoorTd" db:"DP"`
-	Tags      []string  `json:"tags,omitempty"` // Optional tags field
+	Location      string    `json:"location" db:"location"`
+	RecTime       time.Time `json:"recTime" db:"recTime"`
+	Timestamp     string    `json:"timestamp" db:"-"`
+	Temp          *float64  `json:"temp" db:"temp"`
+	RH            *float64  `json:"rH" db:"rH"`
+	VOC           *float64  `json:"VOC" db:"VOC"`
+	NOx           *float64  `json:"NOx" db:"NOx"`
+	Pmass1        *float64  `json:"pmass1" db:"pmass1"`
+	Pmass25       *float64  `json:"pmass25" db:"pmass25"`
+	Pmass4        *float64  `json:"pmass4" db:"pmass4"`
+	Pmass10       *float64  `json:"pmass10" db:"pmass10"`
+	HCHO          *float64  `json:"HCHO" db:"HCHO"`
+	CO2           *float64  `json:"CO2" db:"CO2"`
+	IndoorTd      *float64  `json:"indoorTd" db:"DP"`
+	AbsHumidity   *float64  `json:"absHumidity" db:"AH"`
+	HumidityRatio *float64  `json:"humidityRatio" db:"HR"`
+	Tags          []string  `json:"tags,omitempty"` // Optional tags field
 }
 
 // LocationData represents one sensor station
@@ -305,7 +307,7 @@ func rangeResolution(startDate, endDate string, location int) int {
 // at the average time of the readings in it.
 func GetSensorData(limit int, startDate, endDate string, location, resolution int) ([]SensorData, error) {
 	query := `SELECT CAST(location AS CHAR) AS location, measured_at AS recTime,
-	                 temp, rH, VOC, NOx, pmass1, pmass25, pmass4, pmass10, HCHO, CO2, DP
+	                 temp, rH, VOC, NOx, pmass1, pmass25, pmass4, pmass10, HCHO, CO2, DP, AH, HR
 	          FROM sen55_display`
 	if resolution > reportSeconds {
 		query = `SELECT CAST(location AS CHAR) AS location,
@@ -314,7 +316,8 @@ func GetSensorData(limit int, startDate, endDate string, location, resolution in
 		                ROUND(AVG(VOC), 2) AS VOC, ROUND(AVG(NOx), 2) AS NOx,
 		                ROUND(AVG(pmass1), 2) AS pmass1, ROUND(AVG(pmass25), 2) AS pmass25,
 		                ROUND(AVG(pmass4), 2) AS pmass4, ROUND(AVG(pmass10), 2) AS pmass10,
-		                ROUND(AVG(HCHO), 2) AS HCHO, ROUND(AVG(CO2), 1) AS CO2, ROUND(AVG(DP), 2) AS DP
+		                ROUND(AVG(HCHO), 2) AS HCHO, ROUND(AVG(CO2), 1) AS CO2, ROUND(AVG(DP), 2) AS DP,
+		                ROUND(AVG(AH), 2) AS AH, ROUND(AVG(HR), 1) AS HR
 		         FROM sen55_display`
 	}
 	conditions := []string{}

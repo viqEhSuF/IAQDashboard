@@ -247,7 +247,7 @@ Copying the files doesn't remove `iaq_ingest.php`, which also lives in
 
 ## Automatic daily updates
 
-The repository includes `update.sh`, which checks for upstream changes once per day and installs what changed: the API, the dashboard and the ingest script. It records each part as installed (in `/var/lib/iaq-update`) only once its build and install succeed, so a part that failed is tried again on the next run. Git and the builds run as the owner of `~/IAQDashboard`, so no root-owned files end up there. Set it up with a systemd timer:
+The repository includes `update.sh`, which checks for upstream changes once per day and installs what changed: database updates, the API, the dashboard and the ingest script. It records each part as installed (in `/var/lib/iaq-update`) only once its build and install succeed, so a part that failed is tried again on the next run. Git and the builds run as the owner of `~/IAQDashboard`, so no root-owned files end up there. Set it up with a systemd timer:
 
 **1 — Make the script executable:**
 ```bash
@@ -326,25 +326,18 @@ cat /var/log/iaq-update.log
 
 ## Database updates
 
-Changes to the database's views come as files in `database/updates/`, named by
-date. The daily auto-update does not apply them. After pulling, run any files
-newer than the system's installation, oldest first:
+Changes to the database come as files in `database/updates/`, named by date.
+The daily updater applies new ones automatically, oldest first, before it
+installs the API (a new API may need them), and records each in
+`/var/lib/iaq-update/database-updates` so it runs once. To apply them by hand:
 
 ```bash
-cd ~/IAQDashboard && git pull
-ls database/updates/
-sudo mariadb buildingData < database/updates/<file>.sql
+for f in ~/IAQDashboard/database/updates/*.sql; do sudo mariadb buildingData < "$f"; done
 ```
 
-They change only the views the dashboard reads, never stored readings, and are
-safe to run more than once. Running every file in order is also fine:
-
-```bash
-for f in database/updates/*.sql; do sudo mariadb buildingData < "$f"; done
-```
-
-A system installed from the current `database/iaq_schema.sql` already includes
-every update up to that point.
+They change only views and settings, never stored readings, and are safe to
+run more than once, so a system installed from a newer
+`database/iaq_schema.sql` can take older ones too.
 
 ---
 

@@ -17,6 +17,8 @@ export interface RawSensorData {
   HCHO: number | null;
   CO2: number | null;
   indoorTd: number | null;
+  absHumidity: number | null;    // g/m³
+  humidityRatio: number | null;  // grains per pound of dry air
 }
 
 export interface LocationData {
@@ -41,6 +43,8 @@ export interface NormalizedSensorData {
   HCHO: number | null;
   CO2: number | null;
   indoorTd: number | null;
+  absHumidity: number | null;    // g/m³
+  humidityRatio: number | null;  // grains per pound of dry air
 }
 
 /**
