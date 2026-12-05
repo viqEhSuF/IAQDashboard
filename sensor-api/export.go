@@ -136,7 +136,7 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 	var query string
 	if interval == reportSeconds {
 		for _, m := range metrics {
-			cols = append(cols, fmt.Sprintf("CAST(%s AS DECIMAL(12,%d))", m.column, m.decimals))
+			cols = append(cols, fmt.Sprintf("CAST(%s AS DECIMAL(12,%d))", absHumidityColumn(m.column), m.decimals))
 		}
 		query = fmt.Sprintf(`SELECT location, IFNULL(station_name, '') AS name, measured_at AS t, %s
 			FROM sen55_display %s ORDER BY location, measured_at`, strings.Join(cols, ", "), where)
@@ -144,7 +144,7 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 		// Each interval is labeled with its start, on local clock time
 		bucket := fmt.Sprintf("FLOOR(TO_SECONDS(measured_at) / %d) * %d", interval, interval)
 		for _, m := range metrics {
-			cols = append(cols, fmt.Sprintf("CAST(AVG(%s) AS DECIMAL(12,%d))", m.column, m.decimals))
+			cols = append(cols, fmt.Sprintf("CAST(AVG(%s) AS DECIMAL(12,%d))", absHumidityColumn(m.column), m.decimals))
 		}
 		query = fmt.Sprintf(`SELECT location, IFNULL(MAX(station_name), '') AS name,
 			FROM_DAYS(%s DIV 86400) + INTERVAL (%s MOD 86400) SECOND AS t,

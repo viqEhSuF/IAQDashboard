@@ -83,7 +83,8 @@ if ! as_owner git fetch origin "$BRANCH"; then
   say "git fetch failed — skipping update."
   exit 1
 fi
-if [ "$(as_owner git rev-parse HEAD)" != "$(as_owner git rev-parse "origin/$BRANCH")" ]; then
+HEAD_BEFORE=$(as_owner git rev-parse HEAD)
+if [ "$HEAD_BEFORE" != "$(as_owner git rev-parse "origin/$BRANCH")" ]; then
   say "Updates found — pulling..."
   if ! as_owner git pull --ff-only origin "$BRANCH"; then
     say "git pull failed, so nothing was installed. 'git status' in $REPO_DIR shows what's in the way."
@@ -93,6 +94,15 @@ else
   say "Code is up to date."
 fi
 HEAD_NOW=$(as_owner git rev-parse HEAD)
+
+# Bash keeps running the copy of this script it started with, even after the
+# pull replaces it. If the pull changed the script, run the new copy, so the
+# new steps (such as a new database update) apply to what was just pulled.
+if [ -z "${IAQ_UPDATE_RESTARTED:-}" ] && [ "$HEAD_BEFORE" != "$HEAD_NOW" ] &&
+   [ -n "$(as_owner git diff --name-only "$HEAD_BEFORE" "$HEAD_NOW" -- update.sh)" ]; then
+  say "The updater itself was updated; continuing with the new version."
+  IAQ_UPDATE_RESTARTED=1 exec bash "$REPO_DIR/update.sh" "$@"
+fi
 
 # needs_install PART PATH...: true if PATH changed since PART was last
 # installed, or it never was (or --all)

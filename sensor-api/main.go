@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -301,13 +302,55 @@ func rangeResolution(startDate, endDate string, location int) int {
 	return resolutionFor(start, end)
 }
 
+// The absolute humidity columns (AH, HR) come with database update
+// 2026-12-05-absolute-humidity.sql. An updater from before 2026-12-05 can
+// install this API without applying it; until it is applied, those columns
+// read as empty instead of every request failing. Checked at most once a
+// minute until they appear.
+var absHumidity struct {
+	sync.Mutex
+	ready   bool
+	checked time.Time
+}
+
+func hasAbsHumidity() bool {
+	absHumidity.Lock()
+	defer absHumidity.Unlock()
+	if absHumidity.ready || time.Since(absHumidity.checked) < time.Minute {
+		return absHumidity.ready
+	}
+	absHumidity.checked = time.Now()
+	var n int
+	err := db.Get(&n, `SELECT COUNT(*) FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sen55_display' AND COLUMN_NAME IN ('AH', 'HR')`)
+	if err != nil {
+		log.Printf("Checking for the absolute humidity columns failed: %v", err)
+		return false
+	}
+	absHumidity.ready = n == 2
+	if !absHumidity.ready {
+		log.Printf("sen55_display has no absolute humidity columns yet; apply database/updates/2026-12-05-absolute-humidity.sql (the updater does). Showing them empty until then.")
+	}
+	return absHumidity.ready
+}
+
+// absHumidityColumn returns col for AH or HR if the database has it, else NULL
+func absHumidityColumn(col string) string {
+	if (col == "AH" || col == "HR") && !hasAbsHumidity() {
+		return "NULL"
+	}
+	return col
+}
+
 // GetSensorData returns readings for a time range, newest first. With
 // resolution above reportSeconds, each station's readings are averaged over
 // intervals of that many seconds (on local clock time); each point is placed
 // at the average time of the readings in it.
 func GetSensorData(limit int, startDate, endDate string, location, resolution int) ([]SensorData, error) {
+	ah, hr := absHumidityColumn("AH"), absHumidityColumn("HR")
 	query := `SELECT CAST(location AS CHAR) AS location, measured_at AS recTime,
-	                 temp, rH, VOC, NOx, pmass1, pmass25, pmass4, pmass10, HCHO, CO2, DP, AH, HR
+	                 temp, rH, VOC, NOx, pmass1, pmass25, pmass4, pmass10, HCHO, CO2, DP,
+	                 ` + ah + ` AS AH, ` + hr + ` AS HR
 	          FROM sen55_display`
 	if resolution > reportSeconds {
 		query = `SELECT CAST(location AS CHAR) AS location,
@@ -317,7 +360,7 @@ func GetSensorData(limit int, startDate, endDate string, location, resolution in
 		                ROUND(AVG(pmass1), 2) AS pmass1, ROUND(AVG(pmass25), 2) AS pmass25,
 		                ROUND(AVG(pmass4), 2) AS pmass4, ROUND(AVG(pmass10), 2) AS pmass10,
 		                ROUND(AVG(HCHO), 2) AS HCHO, ROUND(AVG(CO2), 1) AS CO2, ROUND(AVG(DP), 2) AS DP,
-		                ROUND(AVG(AH), 2) AS AH, ROUND(AVG(HR), 1) AS HR
+		                ROUND(AVG(` + ah + `), 2) AS AH, ROUND(AVG(` + hr + `), 1) AS HR
 		         FROM sen55_display`
 	}
 	conditions := []string{}
