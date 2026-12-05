@@ -40,8 +40,8 @@ var exportMetrics = map[string]exportMetric{
 }
 
 // Column order in the file, whatever order the metrics were picked in
-var exportOrder = []string{"temp", "rH", "indoorTd", "humidityRatio", "absHumidity", "CO2", "VOC", "NOx",
-	"pmass1", "pmass25", "pmass4", "pmass10", "HCHO"}
+var exportOrder = []string{"temp", "rH", "humidityRatio", "absHumidity", "indoorTd", "CO2", "VOC",
+	"pmass1", "pmass25", "pmass4", "pmass10", "NOx", "HCHO"}
 
 func validInterval(n int) bool {
 	if n == reportSeconds {

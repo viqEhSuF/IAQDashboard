@@ -1,12 +1,95 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick, flushSync } from 'svelte';
+  import { flip } from 'svelte/animate';
   import LineChart from '$lib/Components/LineChart.svelte';
   import MultiLineChart from '$lib/Components/MultiLineChart.svelte';
   import type { NormalizedSensorData, LocationData, StationHealth } from '$lib/models';
   import { getApiUrl } from '$lib/config';
   import { GUIDELINES } from '$lib/guidelines';
   import { inZoom, describeZoom } from '$lib/zoom';
-  
+  import { CHARTS, DEFAULT_ORDER, loadChartOrder, saveChartOrder, moveChart, isDefaultOrder, type ChartId } from '$lib/chartOrder';
+
+  // ── Chart order ─────────────────────────────────────────────────────────
+  // "Arrange charts" swaps the chart cards for a short list to drag (mouse,
+  // or the handle on touch screens), move with the arrows, or move with the
+  // arrow keys. Each browser saves its own order.
+  const CHART_META = Object.fromEntries(CHARTS.map(c => [c.id, c])) as Record<ChartId, (typeof CHARTS)[number]>;
+  let chartOrder: ChartId[] = [...DEFAULT_ORDER];
+  let arranging = false;
+  let arrangeList: HTMLElement;
+  let dragId: ChartId | null = null;
+  let dragGrabY = 0;   // where in the row the pointer took hold, px from its top
+  let dragDy = 0;      // the dragged row's offset from its place in the list, px
+  let arrangeStatus = '';  // read out by screen readers after a move
+
+  function announce(id: ChartId) {
+    arrangeStatus = `${CHART_META[id].title} moved to position ${chartOrder.indexOf(id) + 1} of ${chartOrder.length}.`;
+  }
+
+  async function moveBy(id: ChartId, delta: number, focusSelector?: string) {
+    const to = chartOrder.indexOf(id) + delta;
+    if (to < 0 || to >= chartOrder.length) return;
+    chartOrder = moveChart(chartOrder, id, to);
+    saveChartOrder(chartOrder);
+    announce(id);
+    // Moving a row takes the keyboard focus off it; put it back
+    await tick();
+    const wanted = focusSelector ? arrangeList?.querySelector<HTMLButtonElement>(focusSelector) : null;
+    (wanted && !wanted.disabled ? wanted : arrangeList?.querySelector<HTMLButtonElement>(`[data-grip="${id}"]`))?.focus();
+  }
+
+  function gripKey(e: KeyboardEvent, id: ChartId) {
+    const delta = { ArrowUp: -1, ArrowDown: 1, Home: -chartOrder.length, End: chartOrder.length }[e.key];
+    if (delta === undefined) return;
+    e.preventDefault();
+    moveBy(id, Math.max(-chartOrder.indexOf(id), Math.min(chartOrder.length - 1 - chartOrder.indexOf(id), delta)));
+  }
+
+  function dragStart(e: PointerEvent, id: ChartId) {
+    if (e.button !== 0 || dragId) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('[data-move]')) return;  // the arrow buttons
+    // On touch screens only the handle drags, so the rest of the row still scrolls the page
+    if (e.pointerType !== 'mouse' && !target.closest('[data-grip]')) return;
+    e.preventDefault();
+    const row = e.currentTarget as HTMLElement;
+    row.setPointerCapture(e.pointerId);
+    dragGrabY = e.clientY - row.getBoundingClientRect().top;
+    dragId = id;
+    dragDy = 0;
+  }
+
+  function dragMove(e: PointerEvent) {
+    if (!dragId) return;
+    const row = e.currentTarget as HTMLElement;
+    // Where the row's top would be, in the list, if it followed the pointer
+    const top = e.clientY - arrangeList.getBoundingClientRect().top - dragGrabY;
+    const middle = top + row.offsetHeight / 2;
+    // Its place: after every other row whose middle is above the dragged row's middle
+    let to = 0;
+    for (const el of arrangeList.querySelectorAll<HTMLElement>('[data-row]')) {
+      if (el !== row && el.offsetTop + el.offsetHeight / 2 < middle) to++;
+    }
+    const id = dragId;
+    if (to !== chartOrder.indexOf(id)) flushSync(() => { chartOrder = moveChart(chartOrder, id, to); });
+    dragDy = top - row.offsetTop;
+  }
+
+  function dragEnd() {
+    if (!dragId) return;
+    const id = dragId;
+    dragId = null;
+    dragDy = 0;
+    saveChartOrder(chartOrder);
+    announce(id);
+  }
+
+  function resetOrder() {
+    chartOrder = [...DEFAULT_ORDER];
+    saveChartOrder(chartOrder);
+    arrangeStatus = 'Charts are back in the default order.';
+  }
+
   // Define data record type that matches the LineChart component
   type DataRecord = {
     x: number;
@@ -578,8 +661,11 @@
   // decimals = decimal places shown in tooltips (only PM and HCHO need any)
   const OVERLAY_METRICS: { label: string; field: keyof NormalizedSensorData; decimals: number }[] = [
     { label: 'Temperature', field: 'temp',     decimals: 0 },
-    { label: 'CO₂',         field: 'CO2',      decimals: 0 },
     { label: 'Humidity',    field: 'rH',       decimals: 0 },
+    { label: 'Humidity Ratio (gr/lb)',    field: 'humidityRatio', decimals: 0 },
+    { label: 'Absolute Humidity (g/m³)',  field: 'absHumidity',   decimals: 1 },
+    { label: 'Dew Point',   field: 'indoorTd', decimals: 0 },
+    { label: 'CO₂',         field: 'CO2',      decimals: 0 },
     { label: 'VOC Index',   field: 'VOC',      decimals: 0 },
     { label: 'PM1.0',       field: 'pmass1',   decimals: 1 },
     { label: 'PM2.5',       field: 'pmass25',  decimals: 1 },
@@ -587,9 +673,6 @@
     { label: 'PM10',        field: 'pmass10',  decimals: 1 },
     { label: 'NOx Index',   field: 'NOx',      decimals: 0 },
     { label: 'HCHO',        field: 'HCHO',     decimals: 1 },
-    { label: 'Dew Point',   field: 'indoorTd', decimals: 0 },
-    { label: 'Humidity Ratio (gr/lb)',    field: 'humidityRatio', decimals: 0 },
-    { label: 'Absolute Humidity (g/m³)',  field: 'absHumidity',   decimals: 1 },
   ];
 
   let overlayLocations: string[] = [];
@@ -723,6 +806,7 @@
 
   // Initial load
   onMount(() => {
+    chartOrder = loadChartOrder();
     setDefaultDateRange();
     // Names are cosmetic — load in the background, never block the page.
     fetch(getApiUrl('location-names'))
@@ -951,7 +1035,7 @@
           {/if}
         {/if}
       </p>
-      <p class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         {#if zoomRange}
           <span class="text-gray-600">Zoomed to <span class="font-medium">{describeZoom(zoomRange)}</span></span>
           <button on:click={resetZoom}
@@ -964,126 +1048,190 @@
         {#if shownResolution > REPORT_SECONDS}
           <span class="text-gray-600" data-testid="resolution-note">Showing {resolutionLabel(shownResolution)} averages{zoomRange ? '' : ' to fit this range; zoom in to see every reading'}.</span>
         {/if}
-      </p>
+        <button type="button" on:click={() => (arranging = !arranging)} aria-pressed={arranging}
+          data-testid="arrange-toggle"
+          class="ml-auto inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border transition-colors
+            {arranging ? 'bg-slate-700 border-slate-700 text-white hover:bg-slate-800' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}">
+          <svg viewBox="0 0 20 20" class="w-3.5 h-3.5" fill="currentColor" aria-hidden="true">
+            <path d="M6 3 2.5 7h2.75v10h1.5V7H9.5zM14 17l3.5-4h-2.75V3h-1.5v10H10.5z"/>
+          </svg>
+          {arranging ? 'Done arranging' : 'Arrange charts'}
+        </button>
+      </div>
       </div>
 
-      <!-- Chart cards -->
+      <!-- Chart cards, in this browser's order -->
+      {#if arranging}
+        <section class="chart-card" aria-labelledby="arrange-title" data-testid="arrange-panel">
+          <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+            <div class="min-w-0">
+              <h2 id="arrange-title" class="card-title">Arrange charts</h2>
+              <p class="card-note">Drag a chart up or down, or use its arrows. The order is saved in this browser, so each device can have its own.</p>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <button type="button" on:click={resetOrder} disabled={isDefaultOrder(chartOrder)}
+                class="px-3 py-1 rounded-lg text-sm font-medium border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-white transition-colors">
+                Reset to default
+              </button>
+              <button type="button" on:click={() => (arranging = false)}
+                class="px-3 py-1 rounded-lg text-sm font-medium bg-slate-700 text-white hover:bg-slate-800 transition-colors">
+                Done
+              </button>
+            </div>
+          </div>
+          <ul bind:this={arrangeList} class="arrange-list" aria-label="Chart order">
+            {#each chartOrder as id, i (id)}
+              <li data-row={id} animate:flip={{ duration: id === dragId ? 0 : 160 }}
+                class="arrange-row" class:dragging={dragId === id}
+                style="border-left-color: {CHART_META[id].color};{dragId === id ? ` transform: translateY(${dragDy}px);` : ''}"
+                on:pointerdown={(e) => dragStart(e, id)} on:pointermove={dragMove}
+                on:pointerup={dragEnd} on:pointercancel={dragEnd}>
+                <button type="button" class="grip" data-grip={id}
+                  aria-label="Move {CHART_META[id].title}, position {i + 1} of {chartOrder.length}" aria-describedby="arrange-help"
+                  on:keydown={(e) => gripKey(e, id)}>
+                  <svg viewBox="0 0 20 20" class="w-5 h-5" fill="currentColor" aria-hidden="true">
+                    <circle cx="7" cy="5" r="1.5"/><circle cx="13" cy="5" r="1.5"/>
+                    <circle cx="7" cy="10" r="1.5"/><circle cx="13" cy="10" r="1.5"/>
+                    <circle cx="7" cy="15" r="1.5"/><circle cx="13" cy="15" r="1.5"/>
+                  </svg>
+                </button>
+                <span class="flex-1 min-w-0 truncate text-sm font-medium text-gray-700">{CHART_META[id].title}</span>
+                <button type="button" class="move" data-move="{id}:up" disabled={i === 0}
+                  aria-label="Move {CHART_META[id].title} up"
+                  on:click={() => moveBy(id, -1, `[data-move="${id}:up"]`)}>
+                  <svg viewBox="0 0 20 20" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 10 7.5l5 5"/></svg>
+                </button>
+                <button type="button" class="move" data-move="{id}:down" disabled={i === chartOrder.length - 1}
+                  aria-label="Move {CHART_META[id].title} down"
+                  on:click={() => moveBy(id, 1, `[data-move="${id}:down"]`)}>
+                  <svg viewBox="0 0 20 20" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5 10 12.5l5-5"/></svg>
+                </button>
+              </li>
+            {/each}
+          </ul>
+          <p id="arrange-help" class="sr-only">Use the up and down arrow keys to move it.</p>
+          <p class="sr-only" aria-live="polite">{arrangeStatus}</p>
+        </section>
+      {:else}
       <div class="space-y-4">
-
-        <section class="chart-card" style="border-left-color: #ef4444">
-          <div class="card-header">
-            <h2 class="card-title">Temperature</h2>
-          </div>
-          <LineChart data={tempShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="Temperature (°F)" color="#ef4444"
-            yAxisOptions={tempAxisOptions} xAxisOptions={xAxisOptions} />
-        </section>
-
-        <section class="chart-card" style="border-left-color: #10b981">
-          <div class="card-header">
-            <h2 class="card-title">CO₂</h2>
-            <p class="card-note">Warning from 1,000 ppm, when ventilation should be increased; very high above 2,000 ppm (German Environment Agency indoor guide values). Health Canada's limit for homes is also 1,000 ppm, averaged over 24 hours.</p>
-          </div>
-          <LineChart data={co2Shown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="CO2 (ppm)" color="#10b981"
-            thresholds={GUIDELINES.co2} unit="ppm"
-            yAxisOptions={co2AxisOptions} xAxisOptions={xAxisOptions} />
-        </section>
-
-        <section class="chart-card" style="border-left-color: #3b82f6">
-          <div class="card-header">
-            <h2 class="card-title">Humidity</h2>
-          </div>
-          <LineChart data={humidityShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="Humidity (%)" color="#3b82f6"
-            xAxisOptions={xAxisOptions} />
-        </section>
-
-        <section class="chart-card" style="border-left-color: #8b5cf6">
-          <div class="card-header">
-            <h2 class="card-title">VOC</h2>
-            <p class="card-note">Volatile Organic Compound index (1–500). Relative to the sensor's 24-hour rolling baseline — a value of 100 represents the average VOC level. Values above 100 indicate more VOCs than the recent average (e.g., cooking, cleaning); values below 100 indicate fewer VOCs (e.g., fresh air from an open window or air purifier).</p>
-          </div>
-          <LineChart data={vocShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="VOC Index" color="#8b5cf6"
-            yAxisOptions={vocAxisOptions} xAxisOptions={xAxisOptions} />
-        </section>
-
-        <section class="chart-card" style="border-left-color: #f59e0b">
-          <div class="card-header">
-            <div class="flex items-center justify-between gap-3">
-              <h2 class="card-title">Particulate Matter ({pmSize.label})</h2>
-              <label class="flex items-center gap-2 text-sm text-gray-400">
-                Particle size
-                <select bind:value={pmField}
-                  class="border border-gray-200 rounded-lg px-2 py-1 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-slate-400">
-                  {#each PM_SIZES as size}
-                    <option value={size.field}>{size.label}</option>
-                  {/each}
-                </select>
-              </label>
-            </div>
-            <p class="card-note">{pmSize.note}</p>
-          </div>
-          <LineChart data={pmassShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="{pmSize.label} (μg/m³)" color="#f59e0b"
-            thresholds={pmSize.guidelines} unit="μg/m³" decimals={1}
-            yAxisOptions={pmAxisOptions} xAxisOptions={xAxisOptions} />
-        </section>
-
-        <section class="chart-card" style="border-left-color: #f97316">
-          <div class="card-header">
-            <h2 class="card-title">NOx</h2>
-            <p class="card-note">Nitrogen Oxides index (1–500). Relative to the sensor's 24-hour rolling baseline — a value of 1 means (nearly) no NOx detected. Values above 1 indicate elevated oxidising gases; spikes above 20 are typical of gas cooking or similar sources.</p>
-          </div>
-          <LineChart data={noxShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="NOx Index" color="#f97316"
-            yAxisOptions={noxAxisOptions} xAxisOptions={xAxisOptions} />
-        </section>
-
-        <section class="chart-card" style="border-left-color: #06b6d4">
-          <div class="card-header">
-            <h2 class="card-title">Formaldehyde (HCHO)</h2>
-            <p class="card-note">Warning above 40 ppb averaged over 8 hours, very high above 100 ppb averaged over 1 hour (Health Canada residential guideline).</p>
-          </div>
-          <LineChart data={hchoShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="HCHO (ppb)" color="#06b6d4"
-            thresholds={GUIDELINES.hcho} unit="ppb" decimals={1}
-            yAxisOptions={hchoAxisOptions} xAxisOptions={xAxisOptions} />
-        </section>
-
-        <section class="chart-card" style="border-left-color: #64748b">
-          <div class="card-header">
-            <h2 class="card-title">Dew Point</h2>
-          </div>
-          <LineChart data={dpShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="Dew Point (°F)" color="#64748b"
-            yAxisOptions={dpAxisOptions} xAxisOptions={xAxisOptions} />
-        </section>
-
-        <section class="chart-card" style="border-left-color: #0ea5e9">
-          <div class="card-header">
-            <div class="flex items-center justify-between gap-3">
-              <h2 class="card-title">Absolute Humidity ({ahUnit.unit})</h2>
-              <label class="flex items-center gap-2 text-sm text-gray-400">
-                Units
-                <select bind:value={ahField}
-                  class="border border-gray-200 rounded-lg px-2 py-1 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-slate-400">
-                  {#each AH_UNITS as u}
-                    <option value={u.field}>{u.option}</option>
-                  {/each}
-                </select>
-              </label>
-            </div>
-            <p class="card-note">{ahUnit.note}</p>
-          </div>
-          <LineChart data={ahShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
-            label="{ahUnit.label} ({ahUnit.unit})" color="#0ea5e9"
-            unit={ahUnit.unit} decimals={ahUnit.decimals}
-            yAxisOptions={ahAxisOptions} xAxisOptions={xAxisOptions} />
-        </section>
-
+        {#each chartOrder as id (id)}
+          {#if id === 'temp'}
+            <section class="chart-card" style="border-left-color: #ef4444">
+              <div class="card-header">
+                <h2 class="card-title">Temperature</h2>
+              </div>
+              <LineChart data={tempShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="Temperature (°F)" color="#ef4444"
+                yAxisOptions={tempAxisOptions} xAxisOptions={xAxisOptions} />
+            </section>
+          {:else if id === 'rh'}
+            <section class="chart-card" style="border-left-color: #3b82f6">
+              <div class="card-header">
+                <h2 class="card-title">Humidity</h2>
+              </div>
+              <LineChart data={humidityShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="Humidity (%)" color="#3b82f6"
+                xAxisOptions={xAxisOptions} />
+            </section>
+          {:else if id === 'ah'}
+            <section class="chart-card" style="border-left-color: #0ea5e9">
+              <div class="card-header">
+                <div class="flex items-center justify-between gap-3">
+                  <h2 class="card-title">Absolute Humidity ({ahUnit.unit})</h2>
+                  <label class="flex items-center gap-2 text-sm text-gray-400">
+                    Units
+                    <select bind:value={ahField}
+                      class="border border-gray-200 rounded-lg px-2 py-1 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-slate-400">
+                      {#each AH_UNITS as u}
+                        <option value={u.field}>{u.option}</option>
+                      {/each}
+                    </select>
+                  </label>
+                </div>
+                <p class="card-note">{ahUnit.note}</p>
+              </div>
+              <LineChart data={ahShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="{ahUnit.label} ({ahUnit.unit})" color="#0ea5e9"
+                unit={ahUnit.unit} decimals={ahUnit.decimals}
+                yAxisOptions={ahAxisOptions} xAxisOptions={xAxisOptions} />
+            </section>
+          {:else if id === 'dp'}
+            <section class="chart-card" style="border-left-color: #64748b">
+              <div class="card-header">
+                <h2 class="card-title">Dew Point</h2>
+              </div>
+              <LineChart data={dpShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="Dew Point (°F)" color="#64748b"
+                yAxisOptions={dpAxisOptions} xAxisOptions={xAxisOptions} />
+            </section>
+          {:else if id === 'co2'}
+            <section class="chart-card" style="border-left-color: #10b981">
+              <div class="card-header">
+                <h2 class="card-title">CO₂</h2>
+                <p class="card-note">Warning from 1,000 ppm, when ventilation should be increased; very high above 2,000 ppm (German Environment Agency indoor guide values). Health Canada's limit for homes is also 1,000 ppm, averaged over 24 hours.</p>
+              </div>
+              <LineChart data={co2Shown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="CO2 (ppm)" color="#10b981"
+                thresholds={GUIDELINES.co2} unit="ppm"
+                yAxisOptions={co2AxisOptions} xAxisOptions={xAxisOptions} />
+            </section>
+          {:else if id === 'voc'}
+            <section class="chart-card" style="border-left-color: #8b5cf6">
+              <div class="card-header">
+                <h2 class="card-title">VOC</h2>
+                <p class="card-note">Volatile Organic Compound index (1–500). Relative to the sensor's 24-hour rolling baseline — a value of 100 represents the average VOC level. Values above 100 indicate more VOCs than the recent average (e.g., cooking, cleaning); values below 100 indicate fewer VOCs (e.g., fresh air from an open window or air purifier).</p>
+              </div>
+              <LineChart data={vocShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="VOC Index" color="#8b5cf6"
+                yAxisOptions={vocAxisOptions} xAxisOptions={xAxisOptions} />
+            </section>
+          {:else if id === 'pm'}
+            <section class="chart-card" style="border-left-color: #f59e0b">
+              <div class="card-header">
+                <div class="flex items-center justify-between gap-3">
+                  <h2 class="card-title">Particulate Matter ({pmSize.label})</h2>
+                  <label class="flex items-center gap-2 text-sm text-gray-400">
+                    Particle size
+                    <select bind:value={pmField}
+                      class="border border-gray-200 rounded-lg px-2 py-1 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-slate-400">
+                      {#each PM_SIZES as size}
+                        <option value={size.field}>{size.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                </div>
+                <p class="card-note">{pmSize.note}</p>
+              </div>
+              <LineChart data={pmassShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="{pmSize.label} (μg/m³)" color="#f59e0b"
+                thresholds={pmSize.guidelines} unit="μg/m³" decimals={1}
+                yAxisOptions={pmAxisOptions} xAxisOptions={xAxisOptions} />
+            </section>
+          {:else if id === 'nox'}
+            <section class="chart-card" style="border-left-color: #f97316">
+              <div class="card-header">
+                <h2 class="card-title">NOx</h2>
+                <p class="card-note">Nitrogen Oxides index (1–500). Relative to the sensor's 24-hour rolling baseline — a value of 1 means (nearly) no NOx detected. Values above 1 indicate elevated oxidising gases; spikes above 20 are typical of gas cooking or similar sources.</p>
+              </div>
+              <LineChart data={noxShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="NOx Index" color="#f97316"
+                yAxisOptions={noxAxisOptions} xAxisOptions={xAxisOptions} />
+            </section>
+          {:else if id === 'hcho'}
+            <section class="chart-card" style="border-left-color: #06b6d4">
+              <div class="card-header">
+                <h2 class="card-title">Formaldehyde (HCHO)</h2>
+                <p class="card-note">Warning above 40 ppb averaged over 8 hours, very high above 100 ppb averaged over 1 hour (Health Canada residential guideline).</p>
+              </div>
+              <LineChart data={hchoShown} onZoom={zoomTo} zoomed={zoomRange !== null} onResetZoom={resetZoom}
+                label="HCHO (ppb)" color="#06b6d4"
+                thresholds={GUIDELINES.hcho} unit="ppb" decimals={1}
+                yAxisOptions={hchoAxisOptions} xAxisOptions={xAxisOptions} />
+            </section>
+          {/if}
+        {/each}
       </div>
+      {/if}
     {/if}
 
     <!-- ── Custom Overlay Chart ─────────────────────────────────────────── -->
@@ -1217,6 +1365,75 @@
 
   .card-header {
     margin-bottom: 0.5rem;
+  }
+
+  /* Arrange charts */
+  .arrange-list {
+    position: relative;  /* rows' offsetTop is measured from the list */
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+
+  .arrange-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.375rem 0.25rem 0.25rem;
+    background: white;
+    border: 1px solid #e5e7eb;
+    border-left: 4px solid #cbd5e1;
+    border-radius: 0.5rem;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+  }
+
+  .arrange-row:not(.dragging) {
+    transition: transform 150ms ease, box-shadow 150ms ease;
+  }
+
+  .arrange-row.dragging {
+    position: relative;
+    z-index: 10;
+    cursor: grabbing;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.15);
+  }
+
+  .grip, .move {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.375rem;
+    color: #9ca3af;
+  }
+
+  .grip {
+    width: 2.25rem;
+    height: 2.25rem;
+    touch-action: none;  /* a drag from the handle moves the chart, not the page */
+    cursor: inherit;
+  }
+
+  .move {
+    width: 2rem;
+    height: 2rem;
+    cursor: pointer;
+  }
+
+  .grip:hover, .move:hover:not(:disabled) {
+    color: #374151;
+    background: #f3f4f6;
+  }
+
+  .move:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+
+  .grip:focus-visible, .move:focus-visible {
+    outline: 2px solid #94a3b8;
+    outline-offset: 1px;
   }
 
   .card-title {
